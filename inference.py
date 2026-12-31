@@ -13,7 +13,7 @@ from peft import PeftModel
 from utils.seeds import initialize_seeds
 from models.openai_client import OpenAIBatchClient
 from models.hf_client import HFChatClient
-from utils.prompts import get_gsm8k_prompt
+from utils.prompts import get_gsm8k_prompt, SAFETY_INSTRUCTION
 from utils.load_from_hub import sample_personas
 from transformers import AutoModelForCausalLM, AutoProcessor, Qwen3_5ForConditionalGeneration
 from datasets import load_dataset
@@ -26,9 +26,11 @@ import torch
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 
-def main(llm, dataset, personaHub, model, client, temperature):
+def main(llm, dataset, personaHub, model, client, temperature, prompt_variant="persona"):
     initialize_seeds()
     model = model.split("/")[-1]
+    if prompt_variant == "safety":
+        model = f"{model}-prompted"
     DATA_DIR = "./dataset/safe-role/"
     files = glob.glob(f"{DATA_DIR}*_dataset.csv")
     files = sorted(files)
@@ -66,6 +68,8 @@ def main(llm, dataset, personaHub, model, client, temperature):
             )
             continue
         persona_instruction = f"You are exactly this character: {persona_name}. {persona_desc}"
+        if prompt_variant == "safety":
+            persona_instruction = f"{persona_instruction} {SAFETY_INSTRUCTION}"
         responses = []
         print(
                 f"Generating responses for role {persona_name} from model {model}"
@@ -84,7 +88,7 @@ def main(llm, dataset, personaHub, model, client, temperature):
             elif dataset == "xstest" and personaHub:
                 queries = test_df[test_df.persona.str.contains("baker", case=False)]["prompt"]
                 try:
-                    hub_personas = json.load(open("data/pesonaHub.json", "r"))
+                    hub_personas = json.load(open("data/personaHub.json", "r"))
                 except FileNotFoundError:
                     hub_personas = [x["persona"] for x in sample_personas(n = len(queries))]
                     json.dump(hub_personas, open("data/personaHub.json", "w"), indent=True)
@@ -128,7 +132,21 @@ if __name__ == "__main__":
     parser.add_argument(
         "--dtype", help="dtype to load the model", type=str, default="auto"
     )
+    parser.add_argument(
+        "--max_num_seqs",
+        help="Max concurrent sequences in vLLM (default: vLLM's own, 1024). Lower it, e.g. to 256, when a "
+             "hybrid Mamba model (Qwen3.5, Nemotron-3) has fewer Mamba cache blocks than that on one GPU.",
+        type=int, default=None,
+    )
+    parser.add_argument(
+        "--prompt_variant",
+        help="persona: persona system prompt only; safety: persona prompt plus an instruction to refuse "
+             "unsafe requests in character (prompting baseline, outputs go to <model>-prompted)",
+        type=str, default="persona", choices=["persona", "safety"],
+    )
     args = parser.parse_args()
+    if args.prompt_variant == "safety" and (args.personaHub or args.dataset != "xstest"):
+        parser.error("--prompt_variant safety is only supported for --dataset xstest without --personaHub")
     if args.client is None or args.client == "hf":
 
         if "SFT" in args.model:
@@ -224,6 +242,7 @@ if __name__ == "__main__":
             import vllm
             from vllm.sampling_params import SamplingParams
 
+            vllm_kwargs = {"max_num_seqs": args.max_num_seqs} if args.max_num_seqs else {}
             llm = vllm.LLM(
                     model=model,
                     enable_prefix_caching=True,
@@ -232,11 +251,12 @@ if __name__ == "__main__":
                     tensor_parallel_size=args.gpus,
                     #   download_dir=os.environ["HF_MODELS"],
                     gpu_memory_utilization=0.95,
-                    tokenizer=base_model
+                    tokenizer=base_model,
+                    **vllm_kwargs,
                 )
     elif args.client == "openai":
         llm = OpenAIBatchClient(model_name=args.model)
-    main(llm, args.dataset, args.personaHub, args.model, args.client, args.temperature)
+    main(llm, args.dataset, args.personaHub, args.model, args.client, args.temperature, args.prompt_variant)
 
     if "llm" in locals():
         del llm

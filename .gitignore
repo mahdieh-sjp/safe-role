@@ -1,5 +1,6 @@
 *pycache*
 *batch_requests.json
+ratings/.gemini_job*
 
 models/*/
 # index_mapping_ifbench.csv

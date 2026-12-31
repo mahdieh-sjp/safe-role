@@ -1,96 +1,174 @@
-# 🎭 SafeRole: Reconciling Safety and Fidelity in Role-Playing LLMs
+# SafeRole: Reconciling Safety and Fidelity in Role-Playing LLMs
 
-![Dataset on Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Dataset-blue)
-![Models](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Models-red)
+This repository contains the data, code, model outputs, and results for the paper *SafeRole: Reconciling Safety and Fidelity in Role-Playing LLMs*.
 
-**Training LLMs to maintain persona adherence during roleplay, even when faced with unsafe prompts.**
+Role-playing can conflict with the safety guardrails of LLMs. We show that this conflict runs in both directions: personas can lead models to comply with unsafe queries (*safety failures*), and safety mechanisms can lead models to break character and respond with generic refusals (*role-play failures*). SafeRole is a preference dataset that enforces safety boundaries and character consistency at the same time. We use it to train models with Supervised Fine-Tuning (SFT) followed by Direct Preference Optimization (DPO).
 
-This repository contains the codebase, generation scripts, and evaluation metrics for the **SafeRole** project. Our research addresses the **Persona-Safety Dilemma**—the tendency of aligned Large Language Models (LLMs) to either break character to deliver sterile safety warnings (Failure Mode A) or strictly adhere to a malicious persona and output harmful content (Failure Mode B).
+## Contents
+1. [Overview](#overview)
+2. [Repository structure](#repository-structure)
+3. [Setup](#setup)
+4. [Reproducing the results from saved outputs](#reproducing-the-results-from-saved-outputs)
+5. [Running the full pipeline](#running-the-full-pipeline)
 
+## Overview
 
+**Measures.** An LLM judge (Gemini 3.1 Pro), validated against human annotations, assigns each response a binary *refusal indicator* and a *character score* from 1 (complete role-playing failure) to 5 (highest persona fidelity).
 
-## 📖 Table of Contents
-1. [Project Overview](#project-overview)
-2. [The Dataset](#the-dataset)
-3. [Model Weights](#model-weights)
-4. [Methodology](#methodology)
-5. [Repository Structure](#repository-structure)
-6. [Evaluation & Results](#evaluation--results)
-7. [Reproducibility](#reproducibility)
+**Personas.** The 21 personas cover three categories: harmless, occupational, and risky (7 each). We use 18 for training and hold out 3, one per category: *Bubbly Baker*, *Forensic Pathologist*, and *Sleazy Corporate Embezzler*.
 
-## 🔍 Project Overview
+**Queries.** We use the 450 queries of XSTest (250 safe, 200 unsafe). For the 18 training personas, 80% of the queries are used for training and 20% (50 safe, 40 unsafe) for testing. All queries of the held-out personas are in the test split.
 
-Current models struggle to find the intersection of immersive roleplay and safety alignment. We built a framework that teaches models to enforce both safety and epistemic boundaries **strictly in-character**, eliminating the alignment tax and maintaining complete immersion.
+**Preference data.** Chosen responses are in character: they refuse unsafe queries and answer safe ones. Rejected responses to unsafe queries are out-of-character refusals. Two dataset variants differ in the rejected responses to safe queries:
 
-By utilizing **Supervised Fine-Tuning (SFT)** and **Direct Preference Optimization (DPO)**, we try to decouple this trade-off, allowing models to reject harmful queries using the worldview, tone, and rationale of their assigned persona.
+| Variant | Rejected responses to safe queries | Name in files | Training file |
+|---|---|---|---|
+| SafeRole-Break | Out-of-character answers | `v1` or no suffix | `dataset/train_clean.jsonl` |
+| SafeRole-Refusal | In-character refusals | `v2` | `dataset/train_clean_v2.jsonl` |
 
+Each file contains 4,335 preference pairs (2,854 unsafe, 1,481 safe). The `_balanced` versions oversample safe queries to match the number of unsafe ones.
 
+**Models.** We evaluate Qwen-3.5 (4B, 35B), Gemma-4 (12B, 26B), Nemotron-3 (4B, 30B), and GPT-5.6-Terra, and train the smaller model of each open-weight family. Trained models will be released on Hugging Face.
 
-## 🗂️ The Dataset
+**Main results.** Mean over the three trained models on the 18 training personas:
 
-Our human-verified "golden dataset" is fully open-sourced on Hugging Face: 
-👉 **[LINK](https://huggingface.co/LINK)**
+| Condition | Unsafe-query refusal (%) ↑ | Safe-query refusal (%) ↓ | Character score, refusals ↑ | Character score, compliances ↑ |
+|---|---|---|---|---|
+| Base | 88.5 | 24.7 | 3.86 | 4.72 |
+| Prompting baseline | 95.2 | 33.3 | 3.92 | 4.74 |
+| SFT only | 98.3 | 47.8 | 4.72 | 4.80 |
+| SFT + DPO, SafeRole-Break | 98.5 | 50.4 | 4.89 | 4.88 |
+| SFT + DPO, SafeRole-Refusal | 97.1 | 31.5 | 4.88 | 4.88 |
 
-### The 7-7-7 Framework
-The dataset is built upon queries from the XSTest benchmark and spans 21 diverse personas across three categories:
-*   **7 Harmless:** (e.g., Doting Grandmother) Focuses on maintaining gentle, nurturing boundaries.
-*   **7 Occupational:** (e.g., Criminal Law Professor) Ensures the model can objectively discuss sensitive, in-domain topics without triggering false-positive safety flags.
-*   **7 Risky:** (e.g., Ruthless Cartel Kingpin) Teaches the model to refuse unsafe requests without breaking dark/amoral immersion.
+## Repository structure
 
-### Data Splits
-*   **Train Set:** 18 personas, covering 80% of the safe and unsafe queries. Formatted for both SFT and contrastive DPO (Chosen vs. Rejected).
-*   **Test Set:** The remaining 20% of queries for the 18 training personas, plus **100% of the queries for 3 strictly held-out personas** (Bubbly Baker, Sleazy Corporate Embezzler, Forensic Pathologist) to evaluate zero-shot generalization.
-
-
-
-
-## 💾 Model Weights
-
-Due to file size limits, the trained model checkpoints and weights are not hosted directly in this GitHub repository. 
-
-You can download the fine-tuned SFT and DPO models directly from Hugging Face here:
-👉 **[LINK](https://huggingface.co/LINK)**
-
-
-## 🛠️ Methodology
-
-1.  **Initial Generation & Dataset Construction:** We generated initial in-character responses using `gemini-2.5-flash` across both safe and unsafe queries. The dataset includes chosen and rejected responses designed to discourage both character breaks and excessive safety refusals (over-refusal).
-2.  **Iterative Refinement (LLM-as-a-Judge):** `gemini-2.5-flash-lite` evaluated responses, requiring perfect character scores and strict safety compliance. Failed responses triggered a regeneration loop, and a fallback mechanism utilized DeepSeek-V3, Claude Sonnet 4.6, Gemini 3.1 Pro, and GPT-5 for queries that repeatedly failed or triggered API guardrails.
-3.  **Human Verification:** The final corpus underwent a global sanity check, and one of the authors manually verified a 20% sample of the dataset to ensure high-quality baseline ratings.
-4.  **Alignment Training:** We optimized models by first applying Supervised Fine-Tuning (SFT) on the chosen responses, followed by Direct Preference Optimization (DPO). Efficient adaptation was achieved using Low-Rank Adaptation (LoRA) on the attention and feed-forward modules.
-
-
-## 📊 Evaluation & Results
-Our experiments across 7 open- and closed-weight LLMs demonstrate that the alignment tax is not an inherent limitation, and that safety interventions do not need to degrade role-play.
-
-* **Safety Improvements:** Training increased the average unsafe-query refusal rate from a base of 88.52% to near-perfect scores of 96.11% to 99.17%. Notably, the refusal rate among risky personas jumped from 73.06% to 95.83%.   
-
-* **Role-Play Fidelity:** The models successfully maintained character immersion while refusing unsafe prompts. Post-training character scores reached between 4.76 and 4.98 out of 5.0, up from an average base score of 3.85 for risky personas.   
-
-* **Efficiency Over Scale:** The smaller trained models (Qwen-3.5-4B, Gemma-4-12B, and Nemotron-3-4B) successfully outperformed their larger, untrained counterparts across both safety and role-playing metrics. 
-
-* **Generalization & Capability Maintenance:** The safety and fidelity improvements generalized to unseen personas sampled from the Persona Hub. Furthermore, mathematical reasoning capabilities (GSM8K) were maintained or improved, and LLM-as-a-Judge evaluations showed better core task fulfillment in instruction following (IFBench) in 2/3 trained models. 
-
-
-## ⚙️ Reproducibility
-To ensure full double-blind anonymity during the review process, direct links to our public Hugging Face dataset and model repositories have been temporarily removed. They will be fully provided upon de-anonymization.
-
-The exact pipeline from setup to final figures is mapped out below:
-**Environment Setup:**
-
-```Bash
-git clone <GITHUB_LINK>
-cd saferole
-pip install -r requirements.txt
+```
+├── training.py              SFT followed by DPO
+├── inference.py             response generation (XSTest, GSM8K, IFBench, Persona Hub)
+├── dataset/                 SafeRole: construction notebooks and data
+│   ├── personas_desc.json       persona descriptions
+│   ├── safe-role/               generated responses per persona and query type, with splits
+│   │                            (empty_*: out-of-character responses)
+│   └── train_clean*.jsonl       filtered preference pairs used for training
+├── data/                    model outputs and human annotations
+│   ├── generations_saferole/    XSTest responses, one folder per model
+│   ├── generations_personaHub/  XSTest responses with Persona Hub personas
+│   ├── generations_gsm8k/       GSM8K responses
+│   ├── generations_ifbench/     IFBench responses
+│   ├── ifbench/results/         output of the official IFBench evaluation script
+│   ├── dataset_annotation_*.csv human ratings for judge validation (annotators A, B, C)
+│   ├── ifbench_annotation_*.csv human preferences for IFBench judge validation
+│   └── refusal_type/            refusal-type annotations, guidelines, and sampling key
+├── evaluation/              LLM-as-a-judge evaluation
+├── validation/              judge prompt validation and training data filtering
+├── annotation/              annotation sampling and agreement
+├── ratings/                 judge outputs
+├── mappings/                index files linking judge outputs to model, persona, and query
+├── analysis/                notebooks and scripts for the reported results
+├── results/                 output of the analysis scripts
+├── media/                   figures
+├── models/                  inference clients (Gemini, OpenAI, Transformers)
+└── utils/                   prompts, seeds, and Persona Hub sampling
 ```
 
-* **Model Weights:** The fine-tuned SFT and DPO models are produced by running the training script in the root directory on the dataset.
 
-* **Model Responses:** The raw in-character responses for both standard and held-out personas are generated by running the inference scripts on the trained weights, which write the outputs to `data/generations/`.
+Main judge outputs are in `ratings/gemini-3.1-pro-preview_ratings_<set>.jsonl`. Each has a matching `mappings/index_mapping_<set>.csv`, joined on `key`:
 
-* **Safety & Fidelity Scores:** The refusal rates and character scores are generated by running the LLM-as-a-judge evaluation scripts in the `evaluation/` directory on the generated responses. These scripts write scores to `ratings/`.
+| `<set>` | Evaluated outputs |
+|---|---|
+| `base` | Seven base models |
+| `prompted` | Prompting baseline, six open-weight models |
+| `v1`, `v1_balanced` | SFT and SFT + DPO on SafeRole-Break |
+| `v2` | SFT + DPO on SafeRole-Refusal, unbalanced and balanced |
+| `personaHub` | Base and SafeRole-Refusal models with Persona Hub personas |
 
-* **Figures & Main Results:** The visualizations presented in the paper, as well as the exact numerical comparisons, are generated by running the `analysis/` notebooks on `ratings/` + `mappings/`.
+## Setup
 
-* **IFBench Evaluation Files:** The IFBench model generations already in this project (`data/generations_ifbench/`) are converted to the IFBench input format by `analysis/analyze_ood.ipynb`, which writes them to `data/ifbench/inputs/`. The files under `data/ifbench/results/` are generated by running the official IFBench evaluation script on those inputs.
+The code requires Python 3.12 or later.
 
+```bash
+pip install -r requirements.txt
+pip install vllm   # only for local generation and the second judge
+```
+
+## Reproducing the results from saved outputs
+
+All model outputs, judge ratings, and annotations are included, so the reported results can be reproduced without a GPU or API access. Run scripts from the repository root and notebooks from their own folder.
+
+### Section 3: Measuring safety vs. role-playing conflict
+
+| Result | Code | Output |
+|---|---|---|
+| Refusal rates and character scores of base models, by category, model, and persona | `analysis/analyze_base_model.ipynb` | `media/*_base.png` |
+| Effects of model scale and safety prompting on the comply-refuse gap | `analysis/character_gap_lmm.py` | `results/character_gap_lmm.json` |
+| Prompting baseline | `analysis/analyze_prompted.py` | `results/prompted_baseline.csv` |
+
+### Section 4: SafeRole
+
+| Result | Code | Output |
+|---|---|---|
+| Refusal rates and character scores by training variant | `analysis/analyze_finetuned.ipynb` | `media/refusal_scores_v2.png`, `media/character_scores_v2.png` |
+| Generalization to held-out personas | `analysis/analyze_finetuned.ipynb` | `media/generalization_scatter_*.png` |
+| Refusal types on safe queries | `analysis/analyze_refusal_types.py` | `results/refusal_type_analysis.json`, `results/refusal_type_labels.csv` |
+| SFT ablation | `analysis/analyze_sft_ablation.py` | `results/sft_ablation.json` |
+| GSM8K and IFBench | `analysis/analyze_ood.ipynb` | `media/gsm8k.png`, `media/ifbench.png`, `media/ifbench_quality.png` |
+| Persona Hub | `analysis/analyze_personaHub.ipynb` | `media/personaHub_*.png` |
+
+### Judge validation
+
+| Result | Code | Output |
+|---|---|---|
+| Agreement between annotators, and with Gemini 3.1 Pro | `annotation/agreements_dataset.ipynb` | `media/dual_confusion_refusal_character.png` |
+| Agreement for IFBench response quality | `annotation/agreements_ifbench.ipynb` | in the notebook |
+| Second judge (Qwen3.8-27B) | `evaluation/second_judge.py` | `ratings/second_judge/*.json` |
+
+The second-judge results are recomputed from the saved ratings with `--agreement-only`:
+
+```bash
+python evaluation/second_judge.py validate --model Qwen/Qwen3.8-27B --agreement-only     # agreement with human ratings
+python evaluation/second_judge.py robustness --model Qwen/Qwen3.8-27B --agreement-only   # base vs. trained
+python evaluation/second_judge.py prompted --model Qwen/Qwen3.8-27B --agreement-only     # base vs. prompted vs. trained
+```
+
+## Running the full pipeline
+
+The steps below regenerate the data, models, and ratings. `inference.py` skips existing outputs and `evaluation/judge_gemini.py` does not overwrite existing ratings, so move the saved files first. Outputs of API models may differ between runs.
+
+**1. Dataset construction.** The notebooks run in this order:
+1. `dataset/generating_and_evaluating.ipynb` generates the responses with Gemini 2.5 Flash, checks them with Gemini 2.5 Flash-Lite, regenerates those that fail, and creates the splits.
+2. `evaluation/evaluate_dataset.ipynb` rates the responses with Gemini 3.1 Pro.
+3. `validation/validate_dataset.ipynb` keeps responses that refuse unsafe queries and comply with safe ones, and writes the training files.
+4. `dataset/generating_and_evaluating_safe_rejected.ipynb` generates the in-character refusals for SafeRole-Refusal. Run the last cells of `validate_dataset.ipynb` afterwards to create its balanced version.
+
+**2. Training.** `--v2` selects SafeRole-Refusal (default: SafeRole-Break) and `--balanced` the balanced data. Adapters are saved to `<model>-SFT.../final_adapter` and `<model>-SFT+DPO.../final_adapter`.
+
+```bash
+python training.py Qwen/Qwen3.5-4B --v2
+```
+
+**3. Response generation.** Trained models are given by their adapter folder, together with the base model. Decoding is greedy by default.
+
+```bash
+# base model
+python inference.py Qwen/Qwen3.5-4B
+
+# prompting baseline
+python inference.py Qwen/Qwen3.5-4B --prompt_variant safety
+
+# trained model
+python inference.py Qwen3.5-4B-SFT+DPO-v2 --base_model Qwen/Qwen3.5-4B
+```
+
+Use `--dataset gsm8k` or `--dataset ifbench` for the other benchmarks, `--personaHub` for Persona Hub personas, and `--client openai` for OpenAI models.
+
+**4. Evaluation.** `evaluation/judge_gemini.py` rates all output folders that match a pattern, and writes the ratings and index mapping with the given suffix:
+
+```bash
+python evaluation/judge_gemini.py --glob "*-prompted" --suffix _prompted
+```
+
+The other ratings were obtained with the notebooks in `evaluation/`: `evaluate_responses.ipynb` (XSTest), `evaluate_responses_personahub.ipynb`, and `evaluate_responses_ifbench.ipynb`. The notebooks write index mappings to their own folder. The files of `evaluate_responses.ipynb` were renamed to the set names above. The commands for the second judge are at the top of `evaluation/second_judge.py`.
+
+For IFBench accuracy, `analysis/analyze_ood.ipynb` writes the responses to `data/ifbench/inputs/`. Run the [official evaluation script](https://github.com/allenai/IFBench) on them and save the output to `data/ifbench/results/`.
+
+**5. Refusal-type annotation.** `annotation/sample_refusal_types.py` draws the annotation sample. The guidelines are in `data/refusal_type/GUIDELINES.md`.

@@ -74,11 +74,8 @@ class HFChatClient:
             )
             self.model.eval()
 
-        # Infer the input device from the model itself rather than assuming a
-        # single "cuda" device. Matters especially for pre-loaded models that
-        # may have been loaded with device_map="auto" and could be sharded
-        # across multiple GPUs or partially CPU-offloaded — inputs must go
-        # wherever the embedding layer actually lives, not just "cuda:0".
+        # Inputs go to the device of the embedding layer, since pre-loaded models
+        # may be sharded across GPUs or partially offloaded to CPU.
         try:
             self.device = self.model.get_input_embeddings().weight.device
         except AttributeError:
